@@ -219,3 +219,16 @@ def test_tarif_euronext_de_sophie_et_boursomarkets():
     assert fees.order_fee(500, "EURONEXT") == 1.99
     assert fees.order_fee(1000, "EURONEXT") == 6.0   # 0,60 %
     assert fees.order_fee(1000, "BOURSOMARKETS") == 0.0
+
+
+def test_statuts_releves(tmp_path):
+    from portefeuille import sharia_seed, storage
+    eng = storage.get_engine(f"sqlite:///{tmp_path/'s.db'}")
+    storage.upsert_security(eng, "FR001400J770", name="AIR FRANCE-KLM", ticker="AF.PA")
+    assert sharia_seed.load_into(eng) == len(sharia_seed.FOUND)
+    assert sharia_seed.load_into(eng) == 0  # pas de doublon
+    st_ = [sharia.Status(r.isin, r.source, storage.to_date(r.checked_on), bool(r.compliant))
+           for r in storage.read(eng, storage.sharia_status).itertuples()]
+    assert sharia.evaluate("FR001400J770", st_, TODAY).state == sharia.NON_CONFORME
+    assert sharia.evaluate("NTSK", st_, TODAY).buy_allowed
+    assert sharia.evaluate("SPCX", st_, TODAY).state == sharia.NON_CONFORME

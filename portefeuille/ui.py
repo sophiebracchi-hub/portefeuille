@@ -7,7 +7,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from . import duel, fees, fx, journal, market, portfolio, sharia, storage, watchlist
+from . import duel, fees, fx, journal, market, portfolio, sharia, sharia_seed, storage, watchlist
 from .config import BENCHMARK, DEFAULTS
 from .csv_import import read_positions
 from .portfolio import Trade
@@ -420,6 +420,10 @@ def page_settings():
     st.title("Réglages")
 
     st.subheader("Statuts charia")
+    if st.button("Charger les statuts relevés par Claude (9 déc. 2026)"):
+        n = sharia_seed.load_into(eng)
+        st.success(f"{n} statuts ajoutés. Pense à saisir le % de purification depuis l'app Zoya ou Musaffa.")
+        st.rerun()
     secs = d["securities"]
     if not secs.empty:
         with st.form("charia", clear_on_submit=True):
