@@ -503,5 +503,6 @@ def page_settings():
             for k, v in vals.items():
                 storage.save_setting(eng, k, v)
             st.success("Réglages enregistrés.")
+    st.caption("Marché « BOURSOMARKETS » dans la liste des titres = 0 € de courtage.")
     if s["euronext_forfait"] == "à confirmer":
         st.warning("Frais Euronext provisoires : indique ton forfait BoursoBank.")

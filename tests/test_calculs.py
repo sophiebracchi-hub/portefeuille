@@ -213,3 +213,9 @@ def test_fusion_code_yahoo_et_isin(tmp_path):
     secs = storage.read(eng, storage.securities)
     assert list(secs["isin"]) == ["FR0010112524"] and secs.loc[0, "sector"] == "Immobilier"
     assert list(storage.read(eng, storage.sharia_status)["isin"]) == ["FR0010112524"]
+
+
+def test_tarif_euronext_de_sophie_et_boursomarkets():
+    assert fees.order_fee(500, "EURONEXT") == 1.99
+    assert fees.order_fee(1000, "EURONEXT") == 6.0   # 0,60 %
+    assert fees.order_fee(1000, "BOURSOMARKETS") == 0.0

@@ -15,6 +15,8 @@ def order_fee(amount_eur: float, market: str, settings: dict | None = None) -> f
     """Frais de courtage d'un ordre (hors change)."""
     s = {**DEFAULTS, **(settings or {})}
     m = (market or "").upper()
+    if m == "BOURSOMARKETS":
+        return round(s["boursomarkets_fee_eur"], 2)
     if m in {"US", "NYSE", "NASDAQ"}:
         return _tiered(amount_eur, s["us_fee_fixed_eur"], s["us_fee_threshold_eur"], s["us_fee_pct"])
     if m in {"EURONEXT", "PARIS", "AMSTERDAM", "BRUXELLES"}:

@@ -6,11 +6,13 @@ DEFAULTS = {
     "us_fee_threshold_eur": 6000.0,
     "us_fee_pct": 0.0012,              # au-delà du seuil : 0,12 % du montant
     "fx_fee_pct": 0.002,               # change EUR/USD ~0,2 %
-    # Euronext : dépend du forfait (à confirmer par Sophie)
-    "euronext_forfait": "à confirmer",
+    # Euronext : tarif de Sophie confirmé le 9 déc. 2026 (capture BoursoBank)
+    "euronext_forfait": "1,99 € jusqu'à 500 €, puis 0,60 %",
     "euronext_fee_fixed_eur": 1.99,
     "euronext_fee_threshold_eur": 500.0,
     "euronext_fee_pct": 0.006,
+    # Boursomarkets : sélection de titres et ETF sans frais de courtage
+    "boursomarkets_fee_eur": 0.0,
     # Autres places européennes (Xetra pour l'ETF de référence)
     "other_eu_fee_fixed_eur": 9.90,
     "other_eu_fee_threshold_eur": 2000.0,
