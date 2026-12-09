@@ -15,7 +15,8 @@ import pandas as pd
 # nom interne -> noms possibles dans le fichier (comparés sans accents ni casse)
 ALIASES = {
     "name": ["name", "libelle", "valeur", "nom", "titre"],
-    "isin": ["isin", "code isin", "code"],
+    "isin": ["isin", "code isin"],
+    "ticker": ["ticker", "code", "code yahoo", "symbole"],
     "quantity": ["quantity", "quantite", "qte", "nombre"],
     "buying_price": ["buyingprice", "pru", "prix de revient", "prix revient unitaire", "cours d'achat"],
     "last_price": ["lastprice", "cours", "dernier cours", "cours actuel"],
@@ -73,11 +74,20 @@ def read_positions(raw: bytes) -> pd.DataFrame:
         col = next((c for c in df.columns if c in [_norm(n) for n in names]), None)
         if col is not None:
             out[key] = df[col]
-    missing = {"name", "isin", "quantity"} - set(out.columns)
+    missing = {"name", "quantity"} - set(out.columns)
+    if "isin" not in out and "ticker" not in out:
+        missing.add("isin (ou code)")
     if missing:
         raise ValueError(f"Colonnes introuvables dans le CSV : {', '.join(sorted(missing))}")
+    if "ticker" in out:
+        out["ticker"] = out["ticker"].str.strip().str.upper()
+    else:
+        out["ticker"] = None
+    if "isin" not in out:  # fichier fait à partir de captures : le code Yahoo sert d'identifiant
+        out["isin"] = out["ticker"]
+    out["isin"] = out["isin"].where(out["isin"].str.strip() != "", out["ticker"])
 
-    out = out[out["isin"].str.strip() != ""].copy()
+    out = out[out["isin"].fillna("").str.strip() != ""].copy()
     out["name"] = out["name"].str.strip()
     out["isin"] = out["isin"].str.strip().str.upper()
     for c in ("quantity", "buying_price", "last_price", "amount"):

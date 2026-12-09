@@ -211,15 +211,33 @@ def page_portfolio():
                 bad = pos[pos["forbidden"]]
                 if not bad.empty:
                     st.error("Produits interdits détectés (levier, turbo, warrant…) : " + ", ".join(bad["name"]))
+                st.caption("Le fichier n'a pas de dates d'achat. Tu peux partir du prix de revient affiché "
+                           "par BoursoBank comme achat de départ, et corriger les dates plus tard.")
+                start_day = st.date_input("Date de départ approximative", value=date.today(), format="DD/MM/YYYY")
+                as_start = st.checkbox("Créer un achat de départ au prix de revient", value=d["trades"].empty)
                 if st.button("Enregistrer ces titres", type="primary"):
+                    known = set(d["securities"]["isin"]) if not d["securities"].empty else set()
                     for r in pos.itertuples():
-                        storage.upsert_security(eng, r.isin, name=r.name)
-                        if d["securities"].empty or r.isin not in set(d["securities"]["isin"]) or \
-                                not d["securities"].set_index("isin").loc[r.isin, "ticker"]:
+                        extra = {"ticker": r.ticker} if r.ticker else {}
+                        storage.upsert_security(eng, r.isin, name=r.name, **extra)
+                        if not r.ticker and r.isin not in known:
                             guess = market.guess_security(r.isin)
                             if guess:
                                 storage.upsert_security(eng, r.isin, **{k: v for k, v in guess.items() if v})
                                 storage.merge_ticker_into_isin(eng, r.isin, guess.get("ticker"))
+                        elif r.ticker and r.ticker != r.isin:
+                            storage.merge_ticker_into_isin(eng, r.isin, r.ticker)
+                        elif r.ticker and r.isin not in known:
+                            starter = {c[0]: c for c in watchlist.STARTER}.get(r.ticker)
+                            info = (dict(currency=starter[2], market=starter[3], sector=starter[4]) if starter
+                                    else {k: v for k, v in market.guess_security(r.ticker).items() if v and k != "ticker"})
+                            if info:
+                                storage.upsert_security(eng, r.isin, **info)
+                        pru = getattr(r, "buying_price", None)
+                        if as_start and r.quantity and pru:
+                            # prix de revient BoursoBank : déjà en euros, frais et change compris
+                            storage.add(eng, storage.trades, isin=r.isin, day=start_day, side="achat",
+                                        quantity=r.quantity, price_local=pru, eur_rate=1.0, fees_eur=0.0)
                     st.session_state["csv_qty"] = dict(zip(pos["isin"], pos.quantity))
                     st.success("Titres enregistrés. Vérifie leurs codes et secteurs dans Réglages.")
                     st.rerun()

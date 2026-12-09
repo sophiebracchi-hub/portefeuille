@@ -239,3 +239,10 @@ def test_adresse_supabase_normalisee():
     assert normalize_url("postgresql://u:p@h:5432/postgres").startswith("postgresql+psycopg2://")
     assert normalize_url("postgres://u:p@h/db").startswith("postgresql+psycopg2://")
     assert normalize_url("sqlite:///x.db") == "sqlite:///x.db"
+
+
+def test_csv_issu_de_captures_sans_isin():
+    text = "Nom;Code;Quantité;PRU;Cours\nNEXITY;NXI.PA;20;9,21;4,50\nNETSKOPE;NTSK;5;22,48;34,31\n"
+    df = read_positions(text.encode("utf-8"))
+    assert list(df["isin"]) == ["NXI.PA", "NTSK"] and list(df["ticker"]) == ["NXI.PA", "NTSK"]
+    assert df.loc[0, "buying_price"] == 9.21
