@@ -27,6 +27,12 @@ def style():
       .pos {color: #30D158;} .neg {color: #FF453A;}
       .card {border-radius: 16px; padding: 14px 18px; background: rgba(128,128,128,0.10); margin: 8px 0;}
       .alert {border-left: 4px solid #FF453A;}
+      .cal {display: grid; gap: 6px; margin: 8px 0 4px;}
+      .cal7 {grid-template-columns: repeat(7, 1fr);} .cal4 {grid-template-columns: repeat(4, 1fr);}
+      .cell {border-radius: 12px; padding: 8px 4px; text-align: center; background: rgba(128,128,128,0.08); min-height: 58px;}
+      .cell.off {opacity: 0.3;} .cell.today {outline: 2px solid #0A84FF;}
+      .cell .d {font-size: 0.75rem; color: #86868B;} .cell .dot {font-size: 1.25rem; line-height: 1.6;}
+      .cell .n {font-size: 0.7rem; color: #86868B;} .head {font-size: 0.7rem; color: #86868B; text-align: center;}
       .foot {color: #86868B; font-size: 0.75rem; text-align: center; margin-top: 48px;}
     </style>""", unsafe_allow_html=True)
 
@@ -558,6 +564,59 @@ def cached_reading(name, titles, situation, history, action, key) -> str:
     return news.ai_reading(name, items, situation, history, action, key)
 
 
+JOURS = ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"]
+MOIS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def collect(ticker: str, name: str) -> list[dict]:
+    """Articles Yahoo + Google Actualités d'un titre (rafraîchis au plus une fois par heure)."""
+    items = news.headlines(ticker, n=50) + news.google_news(news.search_name(name))
+    return news.to_rows(ticker, items)
+
+
+def _cell(label: str, dot: str, n: int, off: bool = False, today: bool = False) -> str:
+    cls = "cell" + (" off" if off else "") + (" today" if today else "")
+    return (f"<div class='{cls}'><div class='d'>{label}</div><div class='dot'>{dot if n else '·'}</div>"
+            f"<div class='n'>{n or ''}</div></div>")
+
+
+def planning(df: pd.DataFrame, view: str, ref: date) -> tuple[str, pd.DataFrame]:
+    """HTML du planning et articles de la période."""
+    dd = news.daily(df)
+    get = lambda day: dd.loc[pd.Timestamp(day)] if pd.Timestamp(day) in dd.index else None  # noqa: E731
+    today = date.today()
+    if view == "Année":
+        bm = news.by_month(df, ref.year)
+        cells = "".join(_cell(MOIS[r.mois - 1], r.dot, r.total, today=(ref.year, r.mois) == (today.year, today.month))
+                        for r in bm.itertuples())
+        html = f"<div class='cal cal4'>{cells}</div>"
+        start, end = date(ref.year, 1, 1), date(ref.year, 12, 31)
+    else:
+        if view == "Semaine":
+            start = ref - pd.Timedelta(days=ref.weekday())
+            days = [start + pd.Timedelta(days=i) for i in range(7)]
+            end = days[-1]
+        else:
+            first = ref.replace(day=1)
+            end = (pd.Timestamp(first) + pd.offsets.MonthEnd(0)).date()
+            start = first
+            grid0 = first - pd.Timedelta(days=first.weekday())
+            ndays = ((end - grid0).days // 7 + 1) * 7
+            days = [grid0 + pd.Timedelta(days=i) for i in range(ndays)]
+        head = "".join(f"<div class='head'>{j}</div>" for j in JOURS)
+        cells = ""
+        for day in days:
+            r = get(day)
+            label = f"{day.day}" if view == "Mois" else f"{day.day:02d}/{day.month:02d}"
+            cells += _cell(label, r["dot"] if r is not None else "", int(r["total"]) if r is not None else 0,
+                           off=view == "Mois" and day.month != ref.month, today=day == today)
+        html = f"<div class='cal cal7'>{head}{cells}</div>"
+    period = df[(pd.to_datetime(df["day"]) >= pd.Timestamp(start)) & (pd.to_datetime(df["day"]) <= pd.Timestamp(end))] \
+        if not df.empty else df
+    return html, period
+
+
 def page_news():
     eng, d = load()
     st.title("Actualité")
@@ -565,27 +624,60 @@ def page_news():
     if snap.empty:
         st.info("Importe d'abord ton portefeuille.")
         return
+    codes = {r["Titre"]: r["Code"] for _, r in snap.iterrows() if r["Code"]}
+    with st.spinner("Récupération des actualités…"):
+        for name, code in codes.items():
+            storage.save_news(eng, collect(code, name))
+    stored = storage.read(eng, storage.news_t)
+
+    c1, c2, c3 = st.columns([2, 2, 1.4])
+    view = c1.segmented_control("Vue", ["Semaine", "Mois", "Année"], default="Mois", label_visibility="collapsed") or "Mois"
+    who = c2.selectbox("Titre", ["Tous mes titres", *codes], label_visibility="collapsed")
+    ref = c3.date_input("Autour du", value=date.today(), format="DD/MM/YYYY", label_visibility="collapsed")
+    df = stored[stored["ticker"].isin(codes.values() if who == "Tous mes titres" else [codes[who]])]
+
+    html, period = planning(df, view, ref)
+    p, n, z = int((period["tone"] > 0).sum()), int((period["tone"] < 0).sum()), int((period["tone"] == 0).sum())
+    verdict = {news.DOT[1]: "Plutôt positif", news.DOT[-1]: "Plutôt négatif", news.DOT[0]: "Mitigé"}[news.overall(p, n)]
+    label = {"Semaine": f"Semaine du {(ref - pd.Timedelta(days=ref.weekday())):%d/%m/%Y}", "Mois": f"{MOIS[ref.month - 1]} {ref.year}".capitalize(),
+             "Année": str(ref.year)}[view]
+    st.markdown(f"<div class='sub'>{label}</div><div class='big'>{news.overall(p, n) if p + n + z else '·'} "
+                f"{verdict if p + n + z else 'Aucune actualité'}</div>"
+                f"<div class='sub'>{p} 🟢 · {n} 🔴 · {z} ⚪</div>", unsafe_allow_html=True)
+    st.markdown(html, unsafe_allow_html=True)
+
+    names = {v: k for k, v in codes.items()}
+    if not period.empty:
+        with st.expander(f"Les {min(len(period), 40)} dernières nouvelles de la période"):
+            for r in period.sort_values("day", ascending=False).head(40).itertuples():
+                link = f"<a href='{r.url}' target='_blank'>{r.title}</a>" if r.url else r.title
+                st.markdown(f"{news.DOT[int(r.tone)]} {link} <span class='sub'>· {names.get(r.ticker, r.ticker)} · "
+                            f"{pd.Timestamp(r.day):%d/%m} · {r.source}</span>", unsafe_allow_html=True)
+    st.caption("🟢 plutôt positif · 🔴 plutôt négatif · ⚪ mitigé ou neutre · « · » pas d'article. "
+               "Repérage par mots-clés dans les titres. Les mois passés se remplissent au fil des jours : "
+               "chaque article trouvé est gardé dans ta base.")
+
+    st.subheader("Par titre")
     key = _api_key()
     an = analyse(d, snap)
     read = bool(key) and st.toggle("Lecture par Claude (ce qui se passe, effet possible, à surveiller)", value=True)
     for r in an.itertuples():
-        st.subheader(r.Titre)
         items = cached_headlines(r.Code) if r.Code else []
-        if read:
-            with st.spinner("Lecture…"):
-                card(cached_reading(r.Titre, tuple(i.title for i in items), r.Situation, r.Historique,
-                                    f"{r.Signal} : {r.Raison}", key).replace("\n", "<br>"))
-        if not items:
-            st.caption("Pas d'actualité récente trouvée.")
-        for i in items:
-            when = i.day.tz_convert("Asia/Dubai").strftime("%d/%m %H:%M") if i.day is not None else ""
-            link = f"<a href='{i.url}' target='_blank'>{i.title}</a>" if i.url else i.title
-            st.markdown(f"{news.tone(i.title)} {link} <span class='sub'>· {i.source} · {when}</span>",
-                        unsafe_allow_html=True)
+        with st.expander(f"{r.Titre}"):
+            if read:
+                with st.spinner("Lecture…"):
+                    card(cached_reading(r.Titre, tuple(i.title for i in items), r.Situation, r.Historique,
+                                        f"{r.Signal} : {r.Raison}", key).replace("\n", "<br>"))
+            if not items:
+                st.caption("Pas d'actualité récente trouvée.")
+            for i in items:
+                when = i.day.tz_convert("Asia/Dubai").strftime("%d/%m %H:%M") if i.day is not None else ""
+                link = f"<a href='{i.url}' target='_blank'>{i.title}</a>" if i.url else i.title
+                st.markdown(f"{news.tone(i.title)} {link} <span class='sub'>· {i.source} · {when}</span>",
+                            unsafe_allow_html=True)
     if not key:
         st.caption("Pour la lecture par Claude : ajoute ANTHROPIC_API_KEY dans les secrets Streamlit. "
                    "Seuls les noms des titres et les titres d'articles sont envoyés, jamais tes montants.")
-    st.caption("🟢 plutôt positif · 🔴 plutôt négatif · ⚪ neutre (repérage par mots-clés).")
 
 
 def page_duel():

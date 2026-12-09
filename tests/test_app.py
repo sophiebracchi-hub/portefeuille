@@ -25,6 +25,9 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(market, "history", fake_history)
     monkeypatch.setattr(market, "last_prices", lambda ts: {t: FAKE.get(t, 100.0) for t in ts})
     monkeypatch.setattr(news, "headlines", lambda t, n=6: [news.Item("Apple beats estimates", "Reuters", pd.Timestamp.now(tz="UTC"), "https://x.y")])
+    monkeypatch.setattr(news, "google_news", lambda q, n=100: [
+        news.Item(f"Article {k} en baisse" if k % 3 == 0 else f"Article {k} en hausse", "Les Échos",
+                  pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=k), "https://x.y") for k in range(60)])
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setattr(market, "eur_rates", lambda: {"EUR": 1.0, "USD": 1.1, "GBP": 0.85})
     eng = storage.get_engine(url)
@@ -77,3 +80,12 @@ def test_projection_d_un_seul_titre_et_d_un_indice(app):
         at.selectbox[0].set_value(opt).run()
         assert not at.exception, at.exception
         assert "Dans 10 ans" in " ".join(m.value for m in at.markdown)
+
+
+@pytest.mark.parametrize("vue", ["Semaine", "Mois", "Année"])
+def test_planning_actualite(app, vue):
+    at = AppTest.from_string("from portefeuille import ui\nui.page_news()", default_timeout=30).run()
+    at.button_group[0].set_value(vue).run()
+    assert not at.exception, at.exception
+    html = " ".join(m.value for m in at.markdown)
+    assert "class='cal" in html and "🟢" in html

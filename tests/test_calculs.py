@@ -319,3 +319,31 @@ def test_poids_trop_lourd_alleger_et_charia_a_revoir():
                           weight=0.5, max_weight=0.2)[0] == signals.ALLEGER
     assert signals.decide(None, [], sharia_ok=False, sharia_state="inconnu", to_exit=False,
                           weight=0.1, max_weight=0.2)[0] == signals.REVOIR
+
+
+
+# ---------- Planning de l'actualité ----------
+from portefeuille import news
+
+
+def test_pastille_globale():
+    assert news.overall(6, 2) == "🟢" and news.overall(2, 6) == "🔴"
+    assert news.overall(4, 3) == "⚪" and news.overall(0, 0) == "⚪"
+
+
+def test_ton_des_titres_fr_et_en():
+    assert news.score("Air France-KLM chute après un avertissement") == -1
+    assert news.score("Nvidia beats estimates, shares surge") == 1
+    assert news.score("Assemblée générale le 12 mai") == 0
+
+
+def test_regroupement_par_jour_et_par_mois():
+    df = pd.DataFrame({"day": [date(2026, 3, 2)] * 3 + [date(2026, 5, 1)], "tone": [1, 1, -1, -1]})
+    dd = news.daily(df)
+    assert dd.loc[pd.Timestamp("2026-03-02"), "dot"] == "🟢"
+    bm = news.by_month(df, 2026)
+    assert bm.loc[2, "total"] == 3 and bm.loc[4, "dot"] == "🔴" and bm.loc[0, "total"] == 0
+
+
+def test_nom_court_pour_la_recherche():
+    assert news.search_name("AIR FRANCE-KLM SA") == "Air France-Klm"

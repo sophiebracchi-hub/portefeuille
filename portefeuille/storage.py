@@ -53,6 +53,13 @@ journal = Table(
     Column("decision", String(10)), Column("reason", Text), Column("price_eur", Float),
 )
 
+news_t = Table(  # actualités gardées pour le planning (semaine, mois, année)
+    "news", meta,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("ticker", String(30)), Column("day", Date), Column("title", Text),
+    Column("source", String(80)), Column("url", Text), Column("tone", Integer),
+)
+
 settings_t = Table("settings", meta, Column("key", String(60), primary_key=True), Column("value", Text))
 
 
@@ -127,3 +134,16 @@ def save_setting(eng, key: str, value) -> None:
 
 def to_date(v) -> date:
     return v if isinstance(v, date) else pd.Timestamp(v).date()
+
+
+def save_news(eng, rows: list[dict]) -> int:
+    """Ajoute les articles qui ne sont pas déjà enregistrés (même titre, même titre boursier)."""
+    if not rows:
+        return 0
+    with eng.begin() as c:
+        tickers = {r["ticker"] for r in rows}
+        known = {(t, x) for t, x in c.execute(select(news_t.c.ticker, news_t.c.title).where(news_t.c.ticker.in_(tickers)))}
+        new = [r for r in {(r["ticker"], r["title"]): r for r in rows}.values() if (r["ticker"], r["title"]) not in known]
+        if new:
+            c.execute(insert(news_t), new)
+    return len(new)
