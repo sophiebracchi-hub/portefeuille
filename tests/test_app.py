@@ -69,3 +69,11 @@ def test_accueil_affiche_signaux_et_projection(app):
     at = AppTest.from_string("from portefeuille import ui\nui.page_today()", default_timeout=30).run()
     html = " ".join(m.value for m in at.markdown)
     assert "Dans 10 ans" in html and "Arrivent avec la V2" not in " ".join(c.value for c in at.caption)
+
+
+def test_projection_d_un_seul_titre_et_d_un_indice(app):
+    at = AppTest.from_string("from portefeuille import ui\nui.page_projection()", default_timeout=30).run()
+    for opt in ["APPLE (détenu)", "S&P 500 (États-Unis)"]:
+        at.selectbox[0].set_value(opt).run()
+        assert not at.exception, at.exception
+        assert "Dans 10 ans" in " ".join(m.value for m in at.markdown)

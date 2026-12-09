@@ -239,6 +239,27 @@ def run_projection(d, snap: pd.DataFrame, years: int, monthly: float, swap_exits
     return df, summ, a, fee
 
 
+INDICES = {  # repères utiles, cotés en euros ou en dollars sur Yahoo
+    "MSCI World Islamic (ETF iShares)": (BENCHMARK["ticker_eur"], "EUR"),
+    "S&P 500 (États-Unis)": ("^GSPC", "USD"),
+    "Nasdaq 100 (tech US)": ("^NDX", "USD"),
+    "CAC 40 (France)": ("^FCHI", "EUR"),
+    "Euro Stoxx 50 (Europe)": ("^STOXX50E", "EUR"),
+}
+
+
+def run_single(d, ticker: str, currency: str, start: float, cost: float, years: int, monthly: float,
+               fx_shock: float, market_code: str = "EURONEXT"):
+    """Même simulation, sur un seul titre ou indice (versements placés dans ce titre)."""
+    s = d["settings"]
+    a = projection.assumptions(projection.monthly_returns(eur_history(ticker, currency)))
+    usd = 1.0 if (currency or "").upper() == "USD" or ticker == BENCHMARK["ticker_eur"] or "WORLD" in ticker.upper() else 0.0
+    fee = fees.total_cost(monthly, market_code or "EURONEXT", currency or "EUR", s) if monthly > 0 else 0.0
+    df = projection.simulate(start, monthly, years, a, order_fee=fee, fx_shock=fx_shock, usd_share=usd)
+    summ = projection.summary(df, cost, monthly, float(s["exit_tax_pct"]))
+    return df, summ, a, fee
+
+
 # ---------------------------------------------------------------- écrans
 
 def page_today():
@@ -435,8 +456,40 @@ def page_projection():
     monthly = c1.number_input("Versement par mois (€)", min_value=0.0, step=25.0, value=float(s["monthly_contribution_eur"]))
     fx_shock = c2.select_slider("Dollar contre euro sur la période", options=[-0.2, -0.1, 0.0, 0.1, 0.2], value=0.0,
                                 format_func=lambda x: "inchangé" if x == 0 else f"{x:+.0%}")
-    swap = st.toggle("Titres « à sortir » vendus et replacés dans l'ETF islamique", value=True)
-    df, summ, a, fee = run_projection(d, snap, years, monthly, swap, fx_shock)
+    held = {f"{r['Titre']} (détenu)": r for _, r in snap.iterrows() if r["Code"]}
+    choice = st.selectbox("Projeter", ["Tout mon portefeuille", *held, *INDICES, "Autre code Yahoo…"])
+    if choice == "Tout mon portefeuille":
+        swap = st.toggle("Titres « à sortir » vendus et replacés dans l'ETF islamique", value=True)
+        df, summ, a, fee = run_projection(d, snap, years, monthly, swap, fx_shock)
+    else:
+        if choice in held:
+            r = held[choice]
+            ticker, cur, mkt = r["Code"], r["Devise"], None
+            secs = d["securities"].set_index("isin")
+            mkt = secs.loc[r["isin"], "market"] if r["isin"] in secs.index else None
+            start = st.number_input("Montant de départ (€)", min_value=0.0, step=100.0, value=round(float(r["Valeur"]), 0),
+                                    help="Par défaut : ce que vaut ta ligne aujourd'hui.")
+            cost = float(r["Prix de revient"]) * (start / float(r["Valeur"])) if float(r["Valeur"]) else start
+            if r["À sortir"] or r["Charia"] == sharia.NON_CONFORME:
+                st.caption("⚠️ Titre à sortir ou non conforme : projection pour information seulement.")
+        else:
+            if choice in INDICES:
+                ticker, cur = INDICES[choice]
+            else:
+                c1, c2 = st.columns([2, 1])
+                ticker = c1.text_input("Code Yahoo (ex. NVDA, MC.PA, ^GSPC)").strip().upper()
+                cur = c2.selectbox("Devise", ["EUR", "USD", "GBP", "CHF"])
+                if not ticker:
+                    st.caption("Tape un code pour lancer la projection.")
+                    return
+            mkt = "US" if cur == "USD" else "EURONEXT"
+            start = st.number_input("Montant de départ (€)", min_value=0.0, step=100.0, value=1000.0)
+            cost = start
+            if choice not in INDICES or choice.startswith(("S&P", "Nasdaq", "CAC", "Euro Stoxx")):
+                st.caption("Indice ou titre sans filtre charia : repère de comparaison, pas un achat validé.")
+        df, summ, a, fee = run_single(d, ticker, cur, start, cost, years, monthly, fx_shock, mkt or "EURONEXT")
+        if a.months < 12:
+            st.warning("Pas d'historique trouvé pour ce code : la projection utilise le repère de 6 %/an.")
 
     st.markdown(f"<div class='sub'>Dans {years} ans, scénario central, après impôt</div>"
                 f"<div class='big'>{eur(summ['central'])}</div>"
