@@ -31,6 +31,9 @@ def eur_rates() -> dict[str, float]:
         s = history(f"EUR{cur}=X", start=(pd.Timestamp.today() - pd.Timedelta(days=10)).strftime("%Y-%m-%d"), adjusted=False)
         if not s.empty:
             rates[cur] = float(s.iloc[-1])
+    if "USD" in rates:  # le dirham est arrimé au dollar
+        from .config import AED_PER_USD
+        rates["AED"] = rates["USD"] * AED_PER_USD
     return rates
 
 

@@ -88,6 +88,22 @@ def upsert_security(eng, isin: str, **values) -> None:
             c.execute(insert(securities).values(isin=isin, **values))
 
 
+def merge_ticker_into_isin(eng, isin: str, ticker: str | None) -> None:
+    """Un titre ajouté à la surveillance par son code Yahoo, puis importé par le CSV (ISIN) :
+    on fusionne les deux lignes et on garde l'ISIN."""
+    if not ticker or ticker == isin:
+        return
+    with eng.begin() as c:
+        old = c.execute(select(securities).where(securities.c.isin == ticker)).mappings().first()
+        if not old:
+            return
+        c.execute(delete(securities).where(securities.c.isin == ticker))
+        for t in (trades, sharia_status, dividends, journal):
+            c.execute(update(t).where(t.c.isin == ticker).values(isin=isin))
+        keep = {k: v for k, v in old.items() if k != "isin" and v is not None}
+        c.execute(update(securities).where(securities.c.isin == isin).values(**keep))
+
+
 def load_settings(eng) -> dict:
     with eng.connect() as c:
         stored = {r.key: json.loads(r.value) for r in c.execute(select(settings_t))}

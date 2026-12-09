@@ -185,3 +185,31 @@ def test_bilan_journal():
     assert journal.verdict(r["3 mois"], "suivi") == "bonne décision"
     v = journal.Entry(date(2026, 1, 2), "A", "vendre", "ignoré", "", 10.0)
     assert journal.review(v, PRICES, date(2026, 6, 1))["3 mois"] == pytest.approx(-0.2)
+
+
+# ---------- Liste de surveillance ----------
+from portefeuille import watchlist
+
+
+def test_codes_surveillance():
+    assert watchlist.check_code("nvda")[:2] == ("ticker", "NVDA")
+    assert watchlist.check_code("FR0010112524")[0] == "isin"
+    assert watchlist.check_code("BTC-EUR")[0] is None
+    assert watchlist.check_code("DOGE-EUR")[0] is None
+    assert watchlist.market_warning("DUBAI") and not watchlist.market_warning("US")
+
+
+def test_aed_en_euros():
+    assert fx.to_eur(36.725, "AED", {"AED": 1.1 * 3.6725}) == pytest.approx(36.725 / (1.1 * 3.6725))
+
+
+def test_fusion_code_yahoo_et_isin(tmp_path):
+    from portefeuille import storage
+    eng = storage.get_engine(f"sqlite:///{tmp_path/'m.db'}")
+    storage.upsert_security(eng, "NXI.PA", name="Nexity", ticker="NXI.PA", sector="Immobilier", watchlist=True)
+    storage.add(eng, storage.sharia_status, isin="NXI.PA", source="Zoya", checked_on=date(2026, 12, 1), compliant=False)
+    storage.upsert_security(eng, "FR0010112524", name="NEXITY")
+    storage.merge_ticker_into_isin(eng, "FR0010112524", "NXI.PA")
+    secs = storage.read(eng, storage.securities)
+    assert list(secs["isin"]) == ["FR0010112524"] and secs.loc[0, "sector"] == "Immobilier"
+    assert list(storage.read(eng, storage.sharia_status)["isin"]) == ["FR0010112524"]

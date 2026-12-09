@@ -7,7 +7,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from . import duel, fees, fx, journal, market, portfolio, sharia, storage
+from . import duel, fees, fx, journal, market, portfolio, sharia, storage, watchlist
 from .config import BENCHMARK, DEFAULTS
 from .csv_import import read_positions
 from .portfolio import Trade
@@ -219,6 +219,7 @@ def page_portfolio():
                             guess = market.guess_security(r.isin)
                             if guess:
                                 storage.upsert_security(eng, r.isin, **{k: v for k, v in guess.items() if v})
+                                storage.merge_ticker_into_isin(eng, r.isin, guess.get("ticker"))
                     st.session_state["csv_qty"] = dict(zip(pos["isin"], pos.quantity))
                     st.success("Titres enregistrés. Vérifie leurs codes et secteurs dans Réglages.")
                     st.rerun()
@@ -450,12 +451,28 @@ def page_settings():
     st.subheader("Titres et liste de surveillance")
     with st.form("watch", clear_on_submit=True):
         c1, c2 = st.columns([2, 1])
-        isin = c1.text_input("ISIN à surveiller")
-        if c2.form_submit_button("Ajouter") and len(isin.strip()) == 12:
-            info = market.guess_security(isin.strip().upper())
-            storage.upsert_security(eng, isin.strip().upper(), watchlist=True,
-                                    **{k: v for k, v in info.items() if v})
-            st.rerun()
+        code = c1.text_input("ISIN ou code Yahoo (ex. NVDA, AF.PA)")
+        if c2.form_submit_button("Ajouter"):
+            kind, norm, msg = watchlist.check_code(code)
+            if kind is None:
+                st.error(msg)
+            else:
+                info = market.guess_security(norm)
+                if kind == "ticker":
+                    info["ticker"] = norm
+                storage.upsert_security(eng, norm, watchlist=True, name=info.pop("name", None) or norm,
+                                        **{k: v for k, v in info.items() if v})
+                st.rerun()
+    if st.button("Ajouter ma liste de départ"):
+        for code, name, cur, mkt, sector in watchlist.STARTER:
+            if secs.empty or code not in set(secs["isin"]) and code not in set(secs["ticker"].dropna()):
+                storage.upsert_security(eng, code, name=name, ticker=code, currency=cur, market=mkt,
+                                        sector=sector, watchlist=True)
+        st.rerun()
+    for r in secs.itertuples():
+        w = watchlist.market_warning(r.market)
+        if w:
+            st.caption(f"{r.name} : {w}")
     if not secs.empty:
         edited = st.data_editor(secs, hide_index=True, use_container_width=True, disabled=["isin"], key="secs")
         if st.button("Enregistrer les titres"):
