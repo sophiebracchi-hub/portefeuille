@@ -1,0 +1,187 @@
+from datetime import date
+
+import pandas as pd
+import pytest
+
+from portefeuille import duel, fees, fx, journal, portfolio, sharia
+from portefeuille.csv_import import parse_number, read_positions
+from portefeuille.portfolio import Trade
+
+
+# ---------- Frais ----------
+def test_frais_us_forfait_puis_pourcentage():
+    assert fees.order_fee(1000, "US") == 6.95
+    assert fees.order_fee(6000, "US") == 6.95
+    assert fees.order_fee(10000, "US") == 12.0  # 0,12 %
+
+
+def test_frais_change_seulement_hors_euro():
+    assert fees.fx_fee(1000, "USD") == 2.0
+    assert fees.fx_fee(1000, "EUR") == 0.0
+    assert fees.total_cost(1000, "US", "USD") == 8.95
+
+
+def test_frais_modifiables():
+    assert fees.order_fee(1000, "US", {"us_fee_fixed_eur": 5.0}) == 5.0
+
+
+# ---------- Change ----------
+def test_conversion_eur_et_aed():
+    rates = {"USD": 1.10, "GBP": 0.85}
+    assert fx.to_eur(110, "USD", rates) == pytest.approx(100)
+    assert fx.to_eur(8500, "GBX", rates) == pytest.approx(100)
+    assert fx.eur_to_aed(100, 1.10) == pytest.approx(100 * 1.10 * 3.6725)
+
+
+# ---------- Plus-values ----------
+def test_prix_moyen_et_plus_values():
+    t = [
+        Trade("US0378331005", date(2026, 1, 5), "achat", 10, 110, eur_rate=1.10, fees_eur=8.95),  # 1000 €
+        Trade("US0378331005", date(2026, 2, 5), "achat", 10, 132, eur_rate=1.10, fees_eur=9.35),  # 1200 €
+    ]
+    p = portfolio.build_positions(t)["US0378331005"]
+    assert p.quantity == 20
+    assert p.cost_eur == pytest.approx(2218.30)
+    gain, pct = portfolio.unrealized(p, 120)  # 20 x 120 = 2400
+    assert gain == pytest.approx(181.70)
+    assert pct == pytest.approx(181.70 / 2218.30)
+
+
+def test_vente_partielle_plus_value_realisee():
+    t = [
+        Trade("FR0000120271", date(2026, 1, 5), "achat", 100, 50, fees_eur=2.0),   # coût 5002
+        Trade("FR0000120271", date(2026, 3, 5), "vente", 40, 60, fees_eur=2.0),    # 2400 - 2
+    ]
+    p = portfolio.build_positions(t)["FR0000120271"]
+    assert p.quantity == 60
+    assert p.realized_eur == pytest.approx(2398 - 40 * 50.02)
+    assert p.cost_eur == pytest.approx(60 * 50.02)
+
+
+def test_vente_superieure_au_stock_refusee():
+    with pytest.raises(ValueError):
+        portfolio.build_positions([Trade("X", date(2026, 1, 1), "vente", 1, 10)])
+
+
+def test_poids_lignes_et_secteurs():
+    v = {"A": 600, "B": 300, "C": 100}
+    assert portfolio.weights(v)["A"] == pytest.approx(0.6)
+    s = portfolio.sector_weights(v, {"A": "Tech", "B": "Tech", "C": "Santé"})
+    assert s == {"Tech": pytest.approx(0.9), "Santé": pytest.approx(0.1)}
+
+
+# ---------- Dividendes et purification ----------
+def test_dividende_net_retenue_us():
+    assert portfolio.net_dividend(100, 0.30) == 70.0
+
+
+def test_purification_par_dividende_et_annuelle():
+    assert portfolio.purification(100, 0.035) == 3.5
+    divs = [(date(2026, 3, 1), 100, 0.035), (date(2026, 9, 1), 200, 0.02), (date(2025, 9, 1), 999, 0.5)]
+    assert portfolio.yearly_purification(divs, 2026) == 7.5
+
+
+def test_compteur_ordres_du_mois():
+    t = [Trade("A", date(2026, 5, d), "achat", 1, 1) for d in (1, 2, 3, 4, 5)]
+    assert portfolio.orders_in_month(t, 2026, 5) == 5
+
+
+# ---------- Charia ----------
+TODAY = date(2026, 12, 9)
+
+
+def test_charia_inconnu_bloque_achat():
+    v = sharia.evaluate("X", [], TODAY)
+    assert v.state == sharia.INCONNU and not v.buy_allowed
+
+
+def test_charia_conforme_recent():
+    v = sharia.evaluate("X", [sharia.Status("X", "Zoya", date(2026, 11, 1), True, 0.02)], TODAY)
+    assert v.buy_allowed and v.purification_pct == 0.02
+
+
+def test_charia_perime_plus_de_3_mois():
+    v = sharia.evaluate("X", [sharia.Status("X", "Zoya", date(2026, 8, 1), True)], TODAY)
+    assert v.state == sharia.PERIME and not v.buy_allowed
+
+
+def test_charia_sources_divergentes():
+    st = [sharia.Status("X", "Zoya", date(2026, 12, 1), True), sharia.Status("X", "Musaffa", date(2026, 12, 1), False)]
+    assert sharia.evaluate("X", st, TODAY).state == sharia.DIVERGENT
+
+
+def test_charia_seul_le_dernier_statut_par_source_compte():
+    st = [sharia.Status("X", "Zoya", date(2026, 6, 1), False), sharia.Status("X", "Zoya", date(2026, 12, 1), True)]
+    assert sharia.evaluate("X", st, TODAY).buy_allowed
+
+
+def test_alerte_sortie_titre_detenu_non_conforme():
+    v = sharia.evaluate("X", [sharia.Status("X", "Zoya", date(2026, 12, 1), False)], TODAY)
+    assert sharia.exit_alert(True, v)
+    assert not sharia.exit_alert(False, v)
+
+
+def test_aaoifi():
+    assert sharia.aaoifi_check(1000, 200, 100)[0] is True
+    assert sharia.aaoifi_check(1000, 350, 100)[0] is False
+    assert sharia.aaoifi_check(1000, 100, 300)[0] is False
+    assert sharia.aaoifi_check(None, 1, 1)[0] is None
+
+
+# ---------- CSV BoursoBank ----------
+def test_nombres_a_la_francaise():
+    assert parse_number("1 234,56 €") == 1234.56
+    assert parse_number("1.234,56") == 1234.56
+    assert parse_number("-3,2 %") == -3.2
+    assert parse_number("") is None
+
+
+def test_lecture_csv_windows_1252_point_virgule():
+    text = ("Libellé;ISIN;Quantité;PRU;Cours;Valorisation\n"
+            "APPLE;US0378331005;10;150,25;180,10;1 801,00\n"
+            "TURBO CALL CAC40;FR0014000XXX;5;1,00;1,20;6,00\n")
+    df = read_positions(text.encode("cp1252"))
+    assert list(df["isin"]) == ["US0378331005", "FR0014000XXX"]
+    assert df.loc[0, "quantity"] == 10 and df.loc[0, "buying_price"] == 150.25
+    assert df.loc[0, "amount"] == 1801.0
+    assert not df.loc[0, "forbidden"] and df.loc[1, "forbidden"]
+
+
+def test_lecture_csv_entetes_anglais_utf8():
+    text = "name;isin;quantity;buyingPrice;lastPrice;amount\nMICROSOFT;US5949181045;3;300,5;400;1200\n"
+    df = read_positions(("﻿" + text).encode("utf-8"))
+    assert df.loc[0, "name"] == "MICROSOFT" and df.loc[0, "last_price"] == 400
+
+
+def test_csv_colonnes_manquantes():
+    with pytest.raises(ValueError):
+        read_positions(b"foo;bar\n1;2\n")
+
+
+# ---------- Duel ETF ----------
+PRICES = pd.Series([10.0, 11.0, 12.0, 15.0],
+                   index=pd.to_datetime(["2026-01-02", "2026-02-02", "2026-03-02", "2026-12-01"]))
+
+
+def test_prix_etf_jamais_dans_le_futur():
+    assert duel.price_on(PRICES, date(2026, 1, 31)) == 10.0  # samedi -> veille
+    with pytest.raises(ValueError):
+        duel.price_on(PRICES, date(2025, 12, 31))
+
+
+def test_duel_memes_versements():
+    t = [Trade("A", date(2026, 1, 2), "achat", 10, 100, fees_eur=0)]  # 1000 €
+    hist = duel.simulate_etf(t, PRICES, {"other_eu_fee_fixed_eur": 10.0})
+    assert hist["etf_units"].iloc[-1] == pytest.approx(99.0)  # (1000 - 10) / 10
+    assert duel.etf_value(t, PRICES, date(2026, 12, 9), {"other_eu_fee_fixed_eur": 10.0}) == pytest.approx(1485.0)
+    assert duel.gap(1600, 20, 1485) == 135.0
+
+
+# ---------- Journal ----------
+def test_bilan_journal():
+    e = journal.Entry(date(2026, 1, 2), "A", "acheter", "suivi", "tendance", 10.0)
+    r = journal.review(e, PRICES, date(2026, 6, 1))
+    assert r["3 mois"] == pytest.approx(0.2) and r["6 mois"] is None
+    assert journal.verdict(r["3 mois"], "suivi") == "bonne décision"
+    v = journal.Entry(date(2026, 1, 2), "A", "vendre", "ignoré", "", 10.0)
+    assert journal.review(v, PRICES, date(2026, 6, 1))["3 mois"] == pytest.approx(-0.2)
