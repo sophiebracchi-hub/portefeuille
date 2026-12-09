@@ -71,6 +71,7 @@ def hist(ticker: str, start: str, adjusted: bool = False) -> pd.Series:
 def load():
     eng = engine()
     if not st.session_state.get("seeded"):
+        storage.meta.create_all(eng)  # tables ajoutées après le démarrage du serveur (ex. news)
         try:
             sharia_seed.load_into(eng, create=False)
         except Exception:
