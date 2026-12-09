@@ -56,8 +56,17 @@ journal = Table(
 settings_t = Table("settings", meta, Column("key", String(60), primary_key=True), Column("value", Text))
 
 
+def normalize_url(url: str) -> str:
+    """Adresse Supabase « postgresql://… » -> pilote psycopg2 installé (SQLAlchemy 2.1 choisit psycopg 3 par défaut)."""
+    url = url.strip()
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg2://" + url[len(prefix):]
+    return url
+
+
 def get_engine(url: str | None = None):
-    url = url or os.environ.get("DATABASE_URL") or "sqlite:///portefeuille.db"
+    url = normalize_url(url or os.environ.get("DATABASE_URL") or "sqlite:///portefeuille.db")
     eng = create_engine(url, pool_pre_ping=True)
     meta.create_all(eng)
     return eng

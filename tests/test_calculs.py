@@ -232,3 +232,10 @@ def test_statuts_releves(tmp_path):
     assert sharia.evaluate("FR001400J770", st_, TODAY).state == sharia.NON_CONFORME
     assert sharia.evaluate("NTSK", st_, TODAY).buy_allowed
     assert sharia.evaluate("SPCX", st_, TODAY).state == sharia.NON_CONFORME
+
+
+def test_adresse_supabase_normalisee():
+    from portefeuille.storage import normalize_url
+    assert normalize_url("postgresql://u:p@h:5432/postgres").startswith("postgresql+psycopg2://")
+    assert normalize_url("postgres://u:p@h/db").startswith("postgresql+psycopg2://")
+    assert normalize_url("sqlite:///x.db") == "sqlite:///x.db"
