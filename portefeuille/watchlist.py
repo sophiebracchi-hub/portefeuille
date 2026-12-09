@@ -42,6 +42,6 @@ def check_code(code: str) -> tuple[str | None, str | None, str]:
 
 
 def market_warning(market: str | None) -> str | None:
-    if market and market.upper() not in BOURSO_MARKETS:
+    if isinstance(market, str) and market and market.upper() not in BOURSO_MARKETS:
         return f"Marché {market} : probablement pas accessible depuis ton compte-titres BoursoBank. Suivi seulement."
     return None

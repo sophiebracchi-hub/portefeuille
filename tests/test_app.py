@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from portefeuille import market, storage
+from portefeuille import market, news, storage
 
 FAKE = {"AAPL": 200.0, "MC.PA": 600.0, "IUSD.DE": 7.0}
 
@@ -24,6 +24,8 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setenv("APP_PASSWORD", "test")
     monkeypatch.setattr(market, "history", fake_history)
     monkeypatch.setattr(market, "last_prices", lambda ts: {t: FAKE.get(t, 100.0) for t in ts})
+    monkeypatch.setattr(news, "headlines", lambda t, n=6: [news.Item("Apple beats estimates", "Reuters", pd.Timestamp.now(tz="UTC"), "https://x.y")])
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setattr(market, "eur_rates", lambda: {"EUR": 1.0, "USD": 1.1, "GBP": 0.85})
     eng = storage.get_engine(url)
     storage.upsert_security(eng, "US0378331005", name="APPLE", ticker="AAPL", currency="USD", market="US", sector="Tech")
@@ -40,7 +42,7 @@ def app(tmp_path, monkeypatch):
     return url
 
 
-PAGES = ["page_today", "page_portfolio", "page_signals", "page_news", "page_duel", "page_journal", "page_settings"]
+PAGES = ["page_today", "page_portfolio", "page_projection", "page_signals", "page_news", "page_duel", "page_journal", "page_settings"]
 
 
 @pytest.mark.parametrize("page", PAGES)
@@ -61,3 +63,9 @@ def test_accueil_affiche_valeur_et_ecart(app):
 def test_mot_de_passe_obligatoire(app):
     at = AppTest.from_file("../streamlit_app.py").run()
     assert at.text_input[0].label == "Mot de passe"
+
+
+def test_accueil_affiche_signaux_et_projection(app):
+    at = AppTest.from_string("from portefeuille import ui\nui.page_today()", default_timeout=30).run()
+    html = " ".join(m.value for m in at.markdown)
+    assert "Dans 10 ans" in html and "Arrivent avec la V2" not in " ".join(c.value for c in at.caption)

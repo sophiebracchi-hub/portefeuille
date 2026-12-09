@@ -246,3 +246,76 @@ def test_csv_issu_de_captures_sans_isin():
     df = read_positions(text.encode("utf-8"))
     assert list(df["isin"]) == ["NXI.PA", "NTSK"] and list(df["ticker"]) == ["NXI.PA", "NTSK"]
     assert df.loc[0, "buying_price"] == 9.21
+
+
+# ---------- Projections ----------
+import numpy as np
+
+from portefeuille import projection, signals
+
+
+def _prices(growth_per_day=0.0003, days=3000, start="2010-01-01"):
+    idx = pd.bdate_range(start, periods=days)
+    return pd.Series(100 * (1 + growth_per_day) ** np.arange(days), index=idx)
+
+
+def test_hypothese_ramenee_vers_le_long_terme_et_bornee():
+    r = projection.monthly_returns(_prices(0.002))          # historique délirant (~65 %/an)
+    a = projection.assumptions(r)
+    assert a.annual_return == projection.MAX_RETURN
+    assert projection.assumptions(pd.Series([0.01] * 5)).annual_return == projection.LONG_RUN_RETURN
+
+
+def test_simulation_sans_risque_suit_le_calcul_a_la_main():
+    a = projection.Assumptions(0.06, 1e-9, None, 0)
+    df = projection.simulate(1000, 100, 2, a, order_fee=1.99)
+    g = 1.06 ** (1 / 12)
+    v = 1000.0
+    for _ in range(24):
+        v = v * g + 98.01
+    assert df.iloc[-1]["central"] == pytest.approx(v, rel=1e-6)
+    assert df.iloc[-1]["versé"] == 1000 + 24 * 100
+    last = df.iloc[-1]
+    assert last["prudent"] <= last["central"] <= last["favorable"]
+
+
+def test_impot_seulement_sur_la_plus_value():
+    assert projection.after_tax(1500, 1000, 0.314) == pytest.approx(1500 - 500 * 0.314)
+    assert projection.after_tax(800, 1000, 0.314) == 800
+
+
+def test_choc_dollar_baisse_la_valeur():
+    a = projection.Assumptions(0.06, 1e-9, None, 0)
+    base = projection.simulate(1000, 0, 5, a).iloc[-1]["central"]
+    choc = projection.simulate(1000, 0, 5, a, fx_shock=-0.10, usd_share=1.0).iloc[-1]["central"]
+    assert choc == pytest.approx(base * 0.9, rel=1e-6)
+
+
+def test_titre_sans_historique_remplace_par_l_etf():
+    etf = _prices(0.0003)
+    r = projection.portfolio_returns({"A": pd.Series(dtype=float)}, {"A": 1.0}, etf)
+    assert r.equals(projection.monthly_returns(etf).tail(180))
+
+
+# ---------- Signaux ----------
+def test_situation_et_historique_comparable():
+    p = _prices(0.0004)
+    st = signals.state(p)
+    assert st.above_trend and st.drawdown == pytest.approx(0)
+    an = signals.analogues(p)
+    six = next(a for a in an if a.horizon == "6 mois")
+    assert six.count > 5 and six.median > 0 and six.share_up == 1.0
+
+
+def test_titre_a_sortir_est_toujours_sortir():
+    p = _prices(0.0004)
+    st, an = signals.state(p), signals.analogues(p)
+    action, why = signals.decide(st, an, sharia_ok=True, sharia_state="conforme", to_exit=True, weight=0.1, max_weight=0.2)
+    assert action == signals.SORTIR and "2 ordres" in why
+
+
+def test_poids_trop_lourd_alleger_et_charia_a_revoir():
+    assert signals.decide(None, [], sharia_ok=True, sharia_state="conforme", to_exit=False,
+                          weight=0.5, max_weight=0.2)[0] == signals.ALLEGER
+    assert signals.decide(None, [], sharia_ok=False, sharia_state="inconnu", to_exit=False,
+                          weight=0.1, max_weight=0.2)[0] == signals.REVOIR

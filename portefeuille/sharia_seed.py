@@ -26,8 +26,9 @@ FOUND = [
 ]
 
 
-def load_into(eng) -> int:
-    """Ajoute les statuts aux titres correspondants (par ISIN ou code Yahoo). Renvoie le nombre ajouté."""
+def load_into(eng, create: bool = True) -> int:
+    """Ajoute les statuts aux titres correspondants (par ISIN ou code Yahoo). Renvoie le nombre ajouté.
+    create=False : n'ajoute rien pour un titre absent de la base (chargement automatique)."""
     from . import storage
     secs = storage.read(eng, storage.securities)
     existing = storage.read(eng, storage.sharia_status)
@@ -35,6 +36,8 @@ def load_into(eng) -> int:
     for code, name, source, day, ok in FOUND:
         match = secs[(secs["isin"] == code) | (secs["ticker"] == code)]
         key = match["isin"].iloc[0] if not match.empty else code
+        if match.empty and not create:
+            continue
         if match.empty:
             storage.upsert_security(eng, code, name=name, ticker=code)
             secs = storage.read(eng, storage.securities)

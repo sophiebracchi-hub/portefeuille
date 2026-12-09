@@ -41,6 +41,7 @@ if password_ok():
     nav = st.navigation([
         st.Page(ui.page_today, title="Aujourd'hui", url_path="aujourdhui", default=True),
         st.Page(ui.page_portfolio, title="Portefeuille", url_path="portefeuille"),
+        st.Page(ui.page_projection, title="Projections", url_path="projections"),
         st.Page(ui.page_signals, title="Signaux", url_path="signaux"),
         st.Page(ui.page_news, title="Actualité", url_path="actualite"),
         st.Page(ui.page_duel, title="Duel", url_path="duel"),

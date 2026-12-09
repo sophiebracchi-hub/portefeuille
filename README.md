@@ -4,8 +4,10 @@ Application personnelle. Elle propose, Sophie décide : aucun ordre n'est passé
 aucune connexion à BoursoBank, aucun montant envoyé à l'IA.
 
 ## Étapes
-- **V1** (ici) : portefeuille, filtre charia, purification, duel avec l'ETF islamique, journal.
-- V2 : signaux expliqués et test sur l'historique (walk-forward).
+- **V1** : portefeuille, filtre charia, purification, duel avec l'ETF islamique, journal.
+- **V2** (ici) : projections (horizon réglable, versements mensuels, frais, flat tax, choc euro/dollar),
+  signaux expliqués par l'historique de chaque titre, actualité par titre (lecture par Claude si
+  ANTHROPIC_API_KEY est dans les secrets), titres « à sortir ».
 - V3 : actualité de 7 h (heure de Dubaï) par e-mail.
 
 ## Lancer en local

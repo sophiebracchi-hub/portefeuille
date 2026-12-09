@@ -7,7 +7,10 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from . import duel, fees, fx, journal, market, portfolio, sharia, sharia_seed, storage, watchlist
+import os
+
+from . import (duel, fees, fx, journal, market, news, portfolio, projection, sharia, sharia_seed, signals,
+               storage, watchlist)
 from .config import BENCHMARK, DEFAULTS
 from .csv_import import read_positions
 from .portfolio import Trade
@@ -61,6 +64,12 @@ def hist(ticker: str, start: str, adjusted: bool = False) -> pd.Series:
 
 def load():
     eng = engine()
+    if not st.session_state.get("seeded"):
+        try:
+            sharia_seed.load_into(eng, create=False)
+        except Exception:
+            pass
+        st.session_state["seeded"] = True
     d = {name: storage.read(eng, t) for name, t in {
         "securities": storage.securities, "trades": storage.trades, "sharia": storage.sharia_status,
         "dividends": storage.dividends, "journal": storage.journal}.items()}
@@ -107,7 +116,10 @@ def snapshot(d) -> pd.DataFrame:
         rows.append({"isin": isin, "Titre": sec.get("name") or isin, "Secteur": sec.get("sector") or "Inconnu",
                      "Quantité": p.quantity, "Prix de revient": p.cost_eur, "Cours €": px, "Valeur": value,
                      "Plus-value": gain, "Plus-value %": pct, "Charia": v.state, "Achat permis": v.buy_allowed,
-                     "Charia détail": v.reason, "Dernier achat": p.last_buy, "Prix manquant": px is None})
+                     "Charia détail": v.reason, "Dernier achat": p.last_buy, "Prix manquant": px is None,
+                     "Code": sec.get("ticker") if isinstance(sec.get("ticker"), str) and sec.get("ticker") else None,
+                     "Devise": (sec.get("currency") or "EUR"),
+                     "À sortir": to_exit(isin, sec.get("ticker"), sec.get("name"), d["settings"])})
     df = pd.DataFrame(rows)
     if not df.empty:
         df["Poids"] = df["Valeur"] / df["Valeur"].sum()
@@ -119,6 +131,9 @@ def alerts(d, snap: pd.DataFrame) -> list[str]:
     if snap.empty:
         return out
     for _, r in snap.iterrows():
+        if r["À sortir"] and r["Charia"] != sharia.NON_CONFORME:
+            out.insert(0, f"🔴 <b>À sortir</b> : {r['Titre']} (ta décision).")
+            continue
         if r["Charia"] == sharia.NON_CONFORME:
             out.insert(0, f"🔴 <b>Sortie prioritaire</b> : {r['Titre']} n'est plus conforme.")
         elif r["Charia"] in (sharia.PERIME, sharia.DIVERGENT, sharia.INCONNU):
@@ -156,6 +171,74 @@ def etf_gap(d, snap: pd.DataFrame) -> tuple[float | None, float | None]:
     return duel.gap(float(snap["Valeur"].sum()), net_dividends_total(d), ev), ev
 
 
+def to_exit(isin, ticker, name, settings) -> bool:
+    """Titre dans la liste « à sortir » (par ISIN, code Yahoo ou début du nom)."""
+    name_u = (name or "").upper()
+    for code in settings.get("exit_list") or []:
+        c = str(code).strip().upper()
+        if c and (c == (isin or "").upper() or c == (ticker or "").upper() or name_u.startswith(c)):
+            return True
+    return False
+
+
+def eur_history(ticker: str | None, currency: str | None, start: str = "2005-01-01", adjusted: bool = True) -> pd.Series:
+    """Cours en euros (le change est inclus : c'est ce que tu vis vraiment)."""
+    if not ticker:
+        return pd.Series(dtype=float)
+    s = hist(ticker, start, adjusted)
+    cur = (currency or "EUR").upper()
+    if s.empty or cur == "EUR":
+        return s
+    rate = hist(f"EUR{'GBP' if cur == 'GBX' else cur}=X", start)
+    if rate.empty:
+        return pd.Series(dtype=float)
+    return (s / rate.reindex(s.index, method="ffill") / (100 if cur == "GBX" else 1)).dropna()
+
+
+def usd_exposed(row) -> bool:
+    """Part exposée au dollar : titres en dollars et ETF monde (sous-jacent surtout américain)."""
+    return str(row["Devise"]).upper() == "USD" or "ETF" in str(row["Secteur"]).upper() or "WORLD" in str(row["Titre"]).upper()
+
+
+def analyse(d, snap: pd.DataFrame) -> pd.DataFrame:
+    """Une ligne par titre détenu : situation, historique comparable, signal et raison."""
+    rows = []
+    for _, r in snap.iterrows():
+        p = hist(r["Code"], "2005-01-01", False) if r["Code"] else pd.Series(dtype=float)
+        stt = signals.state(p) if not p.empty else None
+        an = signals.analogues(p) if stt else []
+        action, why = signals.decide(stt, an, sharia_ok=bool(r["Achat permis"]), sharia_state=r["Charia"],
+                                     to_exit=bool(r["À sortir"]), weight=float(r["Poids"]),
+                                     max_weight=d["settings"]["max_weight_line"])
+        rows.append({"isin": r["isin"], "Titre": r["Titre"], "Code": r["Code"], "Signal": action, "Raison": why,
+                     "Situation": signals.situation(stt), "Historique": signals.history_sentence(an, stt),
+                     "analogues": an})
+    order = {signals.SORTIR: 0, signals.ALLEGER: 1, signals.REVOIR: 2, signals.RENFORCER: 3, signals.GARDER: 4}
+    df = pd.DataFrame(rows)
+    return df.sort_values("Signal", key=lambda c: c.map(order)) if not df.empty else df
+
+
+def run_projection(d, snap: pd.DataFrame, years: int, monthly: float, swap_exits: bool, fx_shock: float):
+    """Simulation sur les poids d'aujourd'hui ; si swap_exits, les titres « à sortir » passent dans l'ETF."""
+    s = d["settings"]
+    etf = eur_history(BENCHMARK["ticker_eur"], "EUR")
+    weights, series = {}, {}
+    for _, r in snap.iterrows():
+        key = "ETF" if (swap_exits and (r["À sortir"] or r["Charia"] == sharia.NON_CONFORME)) else r["isin"]
+        weights[key] = weights.get(key, 0.0) + float(r["Poids"])
+        if key != "ETF":
+            series[key] = eur_history(r["Code"], r["Devise"])
+    series["ETF"] = etf
+    rets = projection.portfolio_returns(series, weights, etf)
+    a = projection.assumptions(rets)
+    usd = sum(float(r["Poids"]) for _, r in snap.iterrows() if usd_exposed(r) or (swap_exits and r["À sortir"]))
+    fee = fees.total_cost(monthly, "EURONEXT", "EUR", s) if monthly > 0 else 0.0
+    start = float(snap["Valeur"].sum())
+    df = projection.simulate(start, monthly, years, a, order_fee=fee, fx_shock=fx_shock, usd_share=min(1.0, usd))
+    summ = projection.summary(df, float(snap["Prix de revient"].sum()), monthly, float(s["exit_tax_pct"]))
+    return df, summ, a, fee
+
+
 # ---------------------------------------------------------------- écrans
 
 def page_today():
@@ -188,9 +271,18 @@ def page_today():
     if not al:
         card("Rien d'urgent aujourd'hui.")
     st.subheader("Signaux")
-    st.caption("Arrivent avec la V2.")
-    st.subheader("Actualité")
-    st.caption("Arrive avec la V3.")
+    an = analyse(d, snap)
+    todo = an[an["Signal"] != signals.GARDER] if not an.empty else an
+    for r in todo.head(3).itertuples():
+        card(f"<b>{r.Signal}</b> · {r.Titre}<br><span class='sub'>{r.Raison}</span>", alert=r.Signal == signals.SORTIR)
+    if todo.empty:
+        card("Tout est à garder aujourd'hui.")
+
+    st.subheader("Projection")
+    yrs, m = int(d["settings"]["projection_years"]), float(d["settings"]["monthly_contribution_eur"])
+    _, summ, _, _ = run_projection(d, snap, yrs, m, swap_exits=True, fx_shock=0.0)
+    card(f"Dans {yrs} ans, avec {eur(m)} par mois : <b>{eur(summ['central'])}</b> net d'impôt<br>"
+         f"<span class='sub'>Prudent {eur(summ['prudent'])} · favorable {eur(summ['favorable'])}</span>")
 
 
 def page_portfolio():
@@ -330,14 +422,117 @@ def page_portfolio():
                 st.rerun()
 
 
+def page_projection():
+    eng, d = load()
+    s = d["settings"]
+    st.title("Projections")
+    snap = snapshot(d)
+    if snap.empty:
+        st.info("Importe d'abord ton portefeuille.")
+        return
+    years = st.slider("Horizon (années)", 1, 25, int(s["projection_years"]))
+    c1, c2 = st.columns(2)
+    monthly = c1.number_input("Versement par mois (€)", min_value=0.0, step=25.0, value=float(s["monthly_contribution_eur"]))
+    fx_shock = c2.select_slider("Dollar contre euro sur la période", options=[-0.2, -0.1, 0.0, 0.1, 0.2], value=0.0,
+                                format_func=lambda x: "inchangé" if x == 0 else f"{x:+.0%}")
+    swap = st.toggle("Titres « à sortir » vendus et replacés dans l'ETF islamique", value=True)
+    df, summ, a, fee = run_projection(d, snap, years, monthly, swap, fx_shock)
+
+    st.markdown(f"<div class='sub'>Dans {years} ans, scénario central, après impôt</div>"
+                f"<div class='big'>{eur(summ['central'])}</div>"
+                f"<div class='sub'>Prudent {eur(summ['prudent'])} · favorable {eur(summ['favorable'])} · "
+                f"tu auras mis {eur(summ['base'])}</div>", unsafe_allow_html=True)
+
+    x = df["mois"] / 12
+    fig = go.Figure()
+    fig.add_scatter(x=x, y=df["favorable"], line=dict(width=0), showlegend=False, hoverinfo="skip")
+    fig.add_scatter(x=x, y=df["prudent"], fill="tonexty", fillcolor="rgba(10,132,255,0.12)", line=dict(width=0),
+                    name="Prudent – favorable")
+    fig.add_scatter(x=x, y=df["central"], name="Central", line=dict(color="#0A84FF", width=2.5))
+    fig.add_scatter(x=x, y=df["versé"], name="Départ + versements", line=dict(color="#86868B", width=1.5, dash="dot"))
+    fig.update_layout(margin=dict(l=0, r=0, t=10, b=0), height=320, legend=dict(orientation="h"),
+                      xaxis_title="années", plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
+    st.plotly_chart(fig, use_container_width=True)
+
+    marks = sorted({1, 5, years} & set(range(1, years + 1)))
+    tab = pd.DataFrame([{"Dans": f"{y} an{'s' if y > 1 else ''}",
+                         "Prudent": eur(df.loc[y * 12 - 1, "prudent"]), "Central": eur(df.loc[y * 12 - 1, "central"]),
+                         "Favorable": eur(df.loc[y * 12 - 1, "favorable"])} for y in marks])
+    st.dataframe(tab, hide_index=True, use_container_width=True)
+    hist_txt = f"historique {a.hist_return:+.1%}/an sur {a.months // 12} ans" if a.hist_return is not None else "historique trop court"
+    st.caption(f"Hypothèse : {a.annual_return:+.1%}/an ({hist_txt}, ramené vers 6 %/an), volatilité {a.annual_vol:.0%}. "
+               f"Frais par versement : {fee:.2f} €. Impôt à la sortie : {s['exit_tax_pct']:.1%} de la plus-value. "
+               "Prudent = 1 chance sur 10 de faire moins ; favorable = 1 chance sur 10 de faire mieux. "
+               "Les frais de gestion des ETF sont déjà dans leurs cours.")
+
+
 def page_signals():
+    eng, d = load()
     st.title("Signaux")
-    st.info("Les signaux d'achat et de vente expliqués arrivent avec la V2, après le test sur l'historique.")
+    snap = snapshot(d)
+    if snap.empty:
+        st.info("Importe d'abord ton portefeuille.")
+        return
+    an = analyse(d, snap)
+    for r in an.itertuples():
+        card(f"<b>{r.Signal}</b> · {r.Titre}<br>{r.Raison}<br>"
+             f"<span class='sub'>{r.Situation} {r.Historique}</span>", alert=r.Signal == signals.SORTIR)
+        rows = [{"Après": a.horizon, "Médiane": f"{a.median:+.0%}" if a.median is not None else "—",
+                 "En hausse": f"{round(a.share_up * 10)} fois sur 10" if a.share_up is not None else "—",
+                 "Cas": a.count} for a in r.analogues]
+        if rows:
+            with st.expander(f"Historique détaillé · {r.Titre}"):
+                st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+    st.caption("Historique = les jours passés où le titre était dans la même situation (tendance et recul), "
+               "et ce qu'il a fait ensuite. Le passé ne garantit rien.")
+
+
+def _api_key() -> str | None:
+    try:
+        return st.secrets.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
+    except Exception:
+        return os.environ.get("ANTHROPIC_API_KEY")
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def cached_headlines(ticker: str) -> list:
+    return news.headlines(ticker)
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def cached_reading(name, titles, situation, history, action, key) -> str:
+    items = [news.Item(t, "", None, None) for t in titles]
+    return news.ai_reading(name, items, situation, history, action, key)
 
 
 def page_news():
+    eng, d = load()
     st.title("Actualité")
-    st.info("Le point du jour à 7 h (heure de Dubaï) arrive avec la V3.")
+    snap = snapshot(d)
+    if snap.empty:
+        st.info("Importe d'abord ton portefeuille.")
+        return
+    key = _api_key()
+    an = analyse(d, snap)
+    read = bool(key) and st.toggle("Lecture par Claude (ce qui se passe, effet possible, à surveiller)", value=True)
+    for r in an.itertuples():
+        st.subheader(r.Titre)
+        items = cached_headlines(r.Code) if r.Code else []
+        if read:
+            with st.spinner("Lecture…"):
+                card(cached_reading(r.Titre, tuple(i.title for i in items), r.Situation, r.Historique,
+                                    f"{r.Signal} : {r.Raison}", key).replace("\n", "<br>"))
+        if not items:
+            st.caption("Pas d'actualité récente trouvée.")
+        for i in items:
+            when = i.day.tz_convert("Asia/Dubai").strftime("%d/%m %H:%M") if i.day is not None else ""
+            link = f"<a href='{i.url}' target='_blank'>{i.title}</a>" if i.url else i.title
+            st.markdown(f"{news.tone(i.title)} {link} <span class='sub'>· {i.source} · {when}</span>",
+                        unsafe_allow_html=True)
+    if not key:
+        st.caption("Pour la lecture par Claude : ajoute ANTHROPIC_API_KEY dans les secrets Streamlit. "
+                   "Seuls les noms des titres et les titres d'articles sont envoyés, jamais tes montants.")
+    st.caption("🟢 plutôt positif · 🔴 plutôt négatif · ⚪ neutre (repérage par mots-clés).")
 
 
 def page_duel():
@@ -503,6 +698,22 @@ def page_settings():
                                         market=r.market, sector=r.sector, watchlist=bool(r.watchlist))
             st.success("Enregistré.")
         st.caption("Code = code Yahoo Finance (ex. AAPL, MC.PA, IUSD.DE). Marché : US, EURONEXT, XETRA…")
+
+    st.subheader("Projections et titres à sortir")
+    with st.form("proj"):
+        c1, c2, c3 = st.columns(3)
+        m = c1.number_input("Versement mensuel (€)", min_value=0.0, step=25.0, value=float(s["monthly_contribution_eur"]))
+        y = c2.number_input("Horizon par défaut (ans)", min_value=1, max_value=25, value=int(s["projection_years"]))
+        t = c3.number_input("Impôt à la sortie (%)", min_value=0.0, max_value=60.0, value=float(s["exit_tax_pct"]) * 100,
+                            help="31,4 % = flat tax 2026 pour une résidente en France.")
+        ex = st.text_input("À sortir (codes ou noms, séparés par des virgules)", value=", ".join(s["exit_list"]))
+        if st.form_submit_button("Enregistrer", type="primary"):
+            storage.save_setting(eng, "monthly_contribution_eur", m)
+            storage.save_setting(eng, "projection_years", int(y))
+            storage.save_setting(eng, "exit_tax_pct", t / 100)
+            storage.save_setting(eng, "exit_list", [c.strip() for c in ex.split(",") if c.strip()])
+            st.success("Enregistré.")
+            st.rerun()
 
     st.subheader("Frais et fiscalité")
     with st.form("frais"):

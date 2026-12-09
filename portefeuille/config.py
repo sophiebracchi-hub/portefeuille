@@ -30,6 +30,12 @@ DEFAULTS = {
     "aaoifi_max_ratio": 0.30,
     # Budget
     "monthly_budget_usd": 20.0,
+    # Projections
+    "monthly_contribution_eur": 100.0,
+    "projection_years": 10,
+    "exit_tax_pct": 0.314,             # flat tax 2026 (résidente en France) ; 0 si non-résidente
+    # Titres que Sophie veut sortir : ISIN, code Yahoo ou début du nom
+    "exit_list": ["AF.PA", "AIR FRANCE", "ALBPK.PA", "BROADPEAK"],
 }
 
 # Le dirham est arrimé au dollar : 1 USD = 3,6725 AED (taux fixe officiel).
