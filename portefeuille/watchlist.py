@@ -22,6 +22,19 @@ STARTER = [
     ("PAR.PA", "Paref", "EUR", "EURONEXT", "Immobilier"),
     ("AAPL", "Apple", "USD", "US", "Technologie"),
     ("SALIK.AE", "Salik", "AED", "DUBAI", "Infrastructures"),
+    # Ajouts du 13 déc. 2026 : candidates du top 50 mondial conformes chez Zoya et Musaffa.
+    # Les 5 valeurs de puces sont classées « Technologie » pour respecter la limite de 40 % par secteur.
+    ("TSM", "TSMC", "USD", "US", "Technologie"),
+    ("AVGO", "Broadcom", "USD", "US", "Technologie"),
+    ("ASML.AS", "ASML", "EUR", "EURONEXT", "Technologie"),
+    ("AMD", "AMD", "USD", "US", "Technologie"),
+    ("LLY", "Eli Lilly", "USD", "US", "Santé"),
+    ("JNJ", "Johnson & Johnson", "USD", "US", "Santé"),
+    ("NOVN.SW", "Novartis", "CHF", "SUISSE", "Santé"),
+    ("V", "Visa", "USD", "US", "Paiement"),
+    ("MA", "Mastercard", "USD", "US", "Paiement"),
+    ("KO", "Coca-Cola", "USD", "US", "Consommation"),
+    ("PG", "Procter & Gamble", "USD", "US", "Consommation"),
 ]
 
 
