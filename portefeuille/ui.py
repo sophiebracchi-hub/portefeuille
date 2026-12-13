@@ -779,7 +779,7 @@ def page_settings():
     st.title("Réglages")
 
     st.subheader("Statuts charia")
-    if st.button("Charger les statuts relevés par Claude (9 déc. 2026)"):
+    if st.button("Charger les statuts relevés par Claude (9 et 13 déc. 2026)"):
         n = sharia_seed.load_into(eng)
         st.success(f"{n} statuts ajoutés. Pense à saisir le % de purification depuis l'app Zoya ou Musaffa.")
         st.rerun()

@@ -1,4 +1,4 @@
-"""Statuts charia relevés par Claude le 9 déc. 2026 sur les pages publiques de Musaffa et Zoya.
+"""Statuts charia relevés par Claude le 9 déc. 2026 (complétés le 13 déc. 2026) sur les pages publiques de Musaffa et Zoya.
 
 Les pages publiques ne donnent pas le % de purification : il reste à 0 (inconnu) tant que Sophie
 ne l'a pas saisi. « Douteux » est enregistré comme non conforme (filtre strict).
@@ -23,6 +23,30 @@ FOUND = [
     ("PAR.PA", "Paref", "Musaffa", date(2026, 12, 1), True),
     ("SALIK.AE", "Salik", "Musaffa", date(2026, 12, 1), True),
     ("HIWS.PA", "HSBC MSCI World Islamic Screened ETF", "Indice MSCI Islamic", date(2026, 12, 9), True),
+    # 13 déc. 2026 : candidates du top 50 mondial (Musaffa affiche seulement « décembre 2026 »).
+    ("NVDA", "NVIDIA", "Musaffa", date(2026, 12, 1), True),
+    ("TSM", "TSMC", "Zoya", date(2026, 12, 12), True),
+    ("TSM", "TSMC", "Musaffa", date(2026, 12, 1), True),
+    ("AVGO", "Broadcom", "Zoya", date(2026, 12, 12), True),
+    ("AVGO", "Broadcom", "Musaffa", date(2026, 12, 1), True),
+    ("ASML.AS", "ASML", "Zoya", date(2026, 12, 13), True),
+    ("ASML.AS", "ASML", "Musaffa", date(2026, 12, 1), True),
+    ("AMD", "AMD", "Zoya", date(2026, 12, 12), True),
+    ("AMD", "AMD", "Musaffa", date(2026, 12, 1), True),
+    ("LLY", "Eli Lilly", "Zoya", date(2026, 12, 12), True),
+    ("LLY", "Eli Lilly", "Musaffa", date(2026, 12, 1), True),
+    ("JNJ", "Johnson & Johnson", "Zoya", date(2026, 12, 13), True),
+    ("JNJ", "Johnson & Johnson", "Musaffa", date(2026, 12, 1), True),
+    ("NOVN.SW", "Novartis", "Zoya", date(2026, 12, 13), True),
+    ("NOVN.SW", "Novartis", "Musaffa", date(2026, 12, 1), True),
+    ("V", "Visa", "Zoya", date(2026, 12, 12), True),
+    ("V", "Visa", "Musaffa", date(2026, 12, 1), True),
+    ("MA", "Mastercard", "Zoya", date(2026, 12, 13), True),
+    ("MA", "Mastercard", "Musaffa", date(2026, 12, 1), True),
+    ("KO", "Coca-Cola", "Zoya", date(2026, 12, 13), True),
+    ("KO", "Coca-Cola", "Musaffa", date(2026, 12, 1), True),
+    ("PG", "Procter & Gamble", "Zoya", date(2026, 12, 13), True),
+    ("PG", "Procter & Gamble", "Musaffa", date(2026, 12, 1), True),
 ]
 
 
